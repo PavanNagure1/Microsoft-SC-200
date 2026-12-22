@@ -1,0 +1,6 @@
+UserPrincipalName,DisplayName,Department,Role,RiskTier,OwnerTeam
+ceo@contoso.example,Maya Patel,Executive,CEO,Critical,IR-Lead
+cfo@contoso.example,Daniel Kim,Finance,CFO,Critical,IR-Lead
+admin-sec@contoso.example,SOC BreakGlass,Security,GlobalAdmin,Critical,SecOps
+payroll-lead@contoso.example,Elena Novak,Finance,Payroll Manager,High,Finance-Ops
+it-svc-backup@contoso.example,Backup Service,IT,ServiceAccount,High,Infra-Ops
