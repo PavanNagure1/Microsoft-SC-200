@@ -11,39 +11,78 @@
 
 ---
 
-## Step 1 — Short Theory + Real Example + Diagram
+## Step 1 — Detailed Theory, Architecture & Real SOC Example
 
-**Microsoft Sentinel** runs on top of an **Azure Log Analytics workspace**. Good workspace design saves massive money and avoids compliance violations!
+### 8.1 What Microsoft Sentinel Sits On
+**Microsoft Sentinel** is **not** a standalone database — it is a SIEM/SOAR intelligence layer enabled **on top of an Azure Log Analytics workspace** (or onboarded into the unified Microsoft Defender portal!). Every design choice you make here affects **cost, KQL performance, RBAC security, and legal compliance**.
 
-### Single vs Multi-Workspace
-- **Default Recommendation:** Start with a **single workspace** (easiest KQL joins, lowest overhead, unified incidents).
-- **Split into Multi-Workspace ONLY when required by:**
-  - **Data residency / sovereignty** (e.g., EU GDPR logs stay in West Europe, US logs in East US).
-  - **Strict RBAC / tenant isolation** (subsidiaries, MSSP clients).
-  - **Billing chargeback** where table-level RBAC isn't enough.
+### 8.2 Single vs Multi-Workspace Architecture (Decision Framework)
+**Default Microsoft Recommendation:** Start with **ONE single workspace** per organization whenever possible!
+- **Why Single Wins:** Cross-table KQL joins are fast and simple, no workspace-switching headaches, Fusion correlates seamlessly across all signals, unified billing commitment tiers, and lower operational overhead.
 
-### Sentinel Built-In RBAC Roles (Least Privilege)
-- **Microsoft Sentinel Reader:** View data, incidents, workbooks.
-- **Microsoft Sentinel Responder:** Reader + triage, assign, comment, run playbooks (on incidents).
-- **Microsoft Sentinel Contributor:** Responder + create/edit analytics rules, connectors, automation rules, workbooks.
-- **Microsoft Sentinel Playbook Operator:** Trigger/run Logic Apps playbooks (assign separately!).
+**Split into Multiple Workspaces ONLY when forced by one of these hard requirements:**
+| Driver | Example |
+| --- | --- |
+| **Data Residency / Sovereignty** | EU GDPR requires German employee logs stay physically in `West Europe`, while US logs stay in `East US` |
+| **Strict Tenant / Subsidiary Isolation** | Two legally separate companies or MSSP customer tenants that must never share a workspace |
+| **Ownership / Separate Billing Chargeback** | Business unit refuses shared Azure resource group/billing (when table-level RBAC isn't sufficient!) |
+| **Data Access Control** | Sensitive HR/legal workspace where only a few analysts may query raw records *(Note: consider **Table-level RBAC / Resource-context RBAC** first before splitting!)* |
 
-### Log Table Tiers (Huge Cost Topic on SC-200!)
-| Tier | Cost | KQL Analytics / Alerts? | Interactive Retention | Best For |
-| --- | :---: | :---: | :---: | --- |
-| **Analytics** | Highest | ✅ Full (NRT, Scheduled, Workbooks) | Up to 2 yrs (default 90d free in Sentinel) | `SecurityAlert`, `SigninLogs`, `SecurityEvent`, critical logs |
-| **Basic** | Low | ❌ No scheduled analytics (limited single-table search & `where`/`project`) | 30 days interactive (archive up to 12 yrs) | High-volume verbose firewall / DNS / NetFlow logs |
-| **Auxiliary** | Lowest | ❌ No analytics (low-cost raw storage + summary rules) | 30 days interactive (long-term retention) | Massive compliance/raw audit logs |
+> **Workspace Manager / Cross-Workspace Queries:** When you *must* run multiple workspaces (e.g., EU + US or MSSP), use **Azure Lighthouse** (cross-tenant access) + **`workspace('ws-name').TableName`** in KQL (and avoid joining huge remote tables unless pre-filtered!).
+
+### 8.3 Built-In Microsoft Sentinel RBAC Roles (Least Privilege)
+Assign **at the Resource Group or Workspace scope** — NOT Subscription Owner!
+
+| Role | View Data & Incidents | Triage, Assign, Comment | Create/Edit Rules, Connectors, Workbooks | Run Logic App Playbooks |
+| --- | :---: | :---: | :---: | :---: |
+| **Microsoft Sentinel Reader** | ✅ | ❌ | ❌ | ❌ |
+| **Microsoft Sentinel Responder** | ✅ | ✅ | ❌ | Requires separate role ↓ |
+| **Microsoft Sentinel Contributor** | ✅ | ✅ | ✅ | Requires separate role ↓ |
+| **Microsoft Sentinel Playbook Operator** | — | — | — | ✅ *(Assign on Playbook RG!)* |
+| **Microsoft Sentinel Automation Contributor** | — | — | — | Assigned to **Sentinel Service Principal** so Automation Rules can invoke Playbooks! |
+
+- **Tip:** In addition to Sentinel RBAC, **Logic Apps Contributor** is needed for engineers who *build/edit* playbooks!
+
+### 8.4 Log Analytics Table Tiers & Retention (Massive SC-200 Cost Topic!)
+Every table in your Log Analytics workspace can be assigned a **Data Plan / Tier**:
+
+| Feature | **Analytics Tier** | **Basic Tier** | **Auxiliary Tier** |
+| --- | :---: | :---: | :---: |
+| **Relative Ingestion Cost** | Highest (full SIEM value) | Much lower | Lowest |
+| **Included Interactive Retention** | **90 days free** in Sentinel (extend up to **2 yrs / 730d**) | **30 days interactive** (fixed) | **30 days interactive** (fixed) |
+| **Long-Term Retention (Archive)** | Up to **12 years** total | Up to **12 years** total | Up to **12 years** total |
+| **Scheduled / NRT Analytics Rules?** | ✅ Full support | ❌ **NOT supported!** | ❌ **NOT supported!** |
+| **Full KQL (`join`, `summarize`, Workbooks)?** | ✅ Full support | ❌ Limited single-table KQL (`where`, `project`, `extend`, `parse`, etc.) | ❌ Limited single-table search / Summary Rules |
+| **Alerting / Hunting Workarounds** | Native | Search Jobs, Restore, **Summary Rules** | Search Jobs, Restore, **Summary Rules** |
+| **Best Tables / Use Cases** | `SigninLogs`, `AuditLogs`, `SecurityAlert`, `SecurityIncident`, `SecurityEvent` (filtered) | High-volume verbose firewall allow logs, DNS debug, NetFlow | Massive compliance/raw audit dumps kept for years |
+
+**Accessing Archived Data (When Incident Happens 2 Years Later):**
+- **Search Jobs:** Run an async KQL query directly across Archive/Basic data and save matching hits into a new `<name>_SRCH` Analytics table for investigation!
+- **Restore:** Temporarily rehydrate a specific **time window** of an archived table into hot interactive Analytics storage (billed per GB restored + time window).
+
+### 8.5 Commitment Tiers vs Pay-As-You-Go
+- **Pay-As-You-Go:** Best for small/pilot workspaces (`< ~100 GB/day`).
+- **Commitment Tiers (e.g., 100 GB/day, 200 GB/day, 500 GB/day+):** Discounted fixed daily rate — saves significant money once daily **Analytics-tier** ingestion grows steady and predictable!
+- **Free Data Sources in Sentinel:** Office 365 Audit Logs (Exchange, SharePoint, Teams), Azure Activity Logs, and Microsoft Defender XDR / Defender for Cloud **alerts** (note: *raw* `Device*` events ingested separately are billable!).
+
+### 8.6 Architecture Diagram
 
 ```mermaid
 flowchart TD
-    D["Org: 2 Regions (EU + US)"] --> Q{"Strict Data\nResidency Law?"}
-    Q -->|"No"| ONE["Single Workspace\n(Best KQL + Simple Ops)"]
-    Q -->|"Yes"| TWO["Multi-Workspace\nEU-WS + US-WS"]
-    ONE --> T["Assign Table Tiers:\nAnalytics = Alerts/Identities\nBasic/Aux = Verbose Raw Logs"]
+    D["Global Org (EU + US)"] --> Q{"Strict Data Residency /\nLegal Tenant Split?"}
+    Q -->|"No"| ONE["Single Log Analytics Workspace\n(Best KQL Joins, Fusion & Cost)"]
+    Q -->|"Yes"| TWO["Multi-Workspace\nEU-WS + US-WS\n(Azure Lighthouse if cross-tenant)"]
+    ONE --> T["Assign Table Tiers:\n• Analytics: SigninLogs, SecurityAlert, SecurityEvent\n• Basic / Auxiliary: Verbose Firewall Allow / DNS"]
     TWO --> T
-    T --> R["Apply Least-Privilege\nSentinel RBAC"]
+    T --> R["Retention:\n• Interactive: 90d (free in Sentinel)\n• Archive: Up to 12 Years"]
+    R --> RB["RBAC:\nReader / Responder / Contributor\n+ Playbook Operator (separate RG)"]
 ```
+
+### 8.7 Common Exam Traps
+- **Trap 1:** Creating **multiple workspaces "for organization" or "by log type"** (e.g., one for firewalls, one for Entra ID) — breaks correlation and raises cost! Always start with **one**.
+- **Trap 2:** Putting `SigninLogs` or `SecurityEvent` in **Basic** or **Auxiliary** tier to save money — **Scheduled and NRT analytics rules immediately stop working** on them!
+- **Trap 3:** Thinking **Microsoft Sentinel Contributor** automatically lets you **execute playbooks** — you still need **`Microsoft Sentinel Playbook Operator`** on the Playbook's resource group!
+- **Trap 4:** Thinking **Archive** data is instantly queryable in normal KQL dashboards — you need a **Search Job** or **Restore**!
 
 ---
 
@@ -76,9 +115,10 @@ Open the dedicated lab sheet: **[🧪 Day 8 Lab — Table Tiers, RBAC & Cost Blo
 ## Step 5 — Final Notes, Official Links & Git Commit
 
 ### Key Exam Takeaways
-- **Single workspace** is always preferred unless **data residency, tenant boundary, or strict ownership/billing** forces a split.
-- **Basic/Auxiliary** tiers slash ingestion cost dramatically — **trade-off:** no full Scheduled/NRT analytics rules directly on Basic/Auxiliary tables!
-- Use **Archive** / long-term retention (up to 12 years) for compliance; **Restore** or **Search jobs** pull archived data back when investigating.
+- **Single workspace** is default unless **data residency, tenant isolation, or legal billing separation** forces multi-workspace.
+- **Analytics tier** = full KQL + alerts + 90d free interactive retention; **Basic/Auxiliary** = huge savings for high-volume verbose logs (**no direct Scheduled/NRT rules!**).
+- **Archive** = up to **12 years** (retrieve via **Search Job** or **Restore**).
+- Separate **Sentinel RBAC** (`Reader`, `Responder`, `Contributor`) from **Playbook RBAC** (`Playbook Operator`, `Automation Contributor`).
 
 ### Verified Official Microsoft Learn Links
 - [Microsoft Sentinel Documentation](https://learn.microsoft.com/en-us/azure/sentinel/)

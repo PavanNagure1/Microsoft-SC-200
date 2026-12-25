@@ -11,15 +11,28 @@
 
 ---
 
-## Step 1 — Capstone Goal
+## Step 1 — Capstone Detection Engineering Pipeline (Days 8–13 Recap)
 
-Today pulls together **Days 8–13** into one **Detection Engineering Pipeline**:
-1. Workspace, RBAC & Analytics/Basic/Aux Tiers (Day 8)
-2. Content Hub Solutions, Connectors & AMA/DCRs (Day 9)
-3. Threat Intelligence & Watchlists (Day 10)
-4. Sentinel Analytics Rules (Scheduled, NRT, MS Security, Fusion, TI) (Day 11)
-5. Defender XDR Custom Detections (Day 12)
-6. Anomalies & MITRE ATT&CK Coverage Gap Report (Day 13)
+Today integrates **every Microsoft Sentinel & detection engineering layer** before moving into Incident Response & SOAR (Chapter 3):
+
+| Stage | Day | Key Design Choice | Golden Rule |
+| --- | :---: | --- | --- |
+| **1. Foundation** | 8 | Workspaces, RBAC & Table Tiers | Single workspace unless residency/legal split; **Analytics** for rules, **Basic/Aux** for verbose raw; separate `Playbook Operator` |
+| **2. Ingestion** | 9 | Content Hub Solutions + AMA/DCR | Never legacy MMA; XPath/facility filters at source; **Linux forwarder (:514)** for CEF; monitor `Heartbeat` vs table |
+| **3. Context** | 10 | TI (TAXII/API/MDTI) + Watchlists | `arg_max` + `Active == true` + unexpired + `ConfidenceScore`; Watchlist CSV needs unique **`SearchKey`** |
+| **4. SIEM Rules** | 11 | Scheduled / NRT / MS Security / Fusion / TI | **`Lookback >= Frequency + latency buffer`**; NRT = 1m (no joins); always **map entities**! |
+| **5. XDR Rules** | 12 | Defender XDR Custom Detections | Free + native containment on XDR tables; **MUST keep `Timestamp`, `ReportId`, and Entity ID** |
+| **6. Coverage** | 13 | Anomalies + MITRE ATT&CK | Test anomalies in **Flighting**; close active gaps across Persistence, Lateral Movement, Exfil & Impact |
+
+```mermaid
+flowchart LR
+    SRC["Log Sources\n(Entra, XDR, Win DCs, Firewalls)"] --> COL["Content Hub +\nAMA / DCR (XPath Filter)"]
+    COL --> TIER["Workspace Tiers\n(Analytics vs Basic/Aux)"]
+    TIER --> ENR["Enrichment\n(TI + Watchlists + Anomalies)"]
+    ENR --> DET["Rules\n(Sentinel Analytics + XDR Custom)"]
+    DET --> MIT["MITRE ATT&CK\nCoverage & Gap Audit"]
+    MIT --> CH3["Handoff to Ch 3:\nIncident Response & SOAR Playbooks"]
+```
 
 ---
 

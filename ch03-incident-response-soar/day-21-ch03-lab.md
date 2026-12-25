@@ -11,15 +11,26 @@
 
 ---
 
-## Step 1 — Capstone Goal
+## Step 1 — Capstone End-to-End IR & SOAR Matrix (Days 15–20 Recap)
 
-Unify every response muscle from **Days 15–20**:
-- Incident Lifecycle & TP/BP/FP Classification (Day 15)
-- Endpoint Timeline, Live Response & Isolation (Day 16)
-- Email Threat Explorer, Soft/Hard Delete & Attack Disruption (Day 17)
-- Identity Token Revocation, OAuth Apps & VIP Trade-Off (Day 18)
-- Defender for Cloud & Purview Data Impact (Day 19)
-- Sentinel Automation Rules & Logic App Playbooks (Day 20)
+Before heading into KQL & Threat Hunting (Chapter 4), lock in **the exact containment button at every attack stage**:
+
+| Surface | Day | Investigation Tool | Containment Button(s) | Classic Persistence Trap to Check! |
+| --- | :---: | --- | --- | --- |
+| **Queue / Governance** | 15 | Unified Incident Queue, Graph, Activity Log | Assign, SLA triage, classify **TP / BP / FP** | Confusing **BP** (authorized test) with **FP** (rule bug) |
+| **Endpoint** | 16 | MDE Device Timeline + Live Response | Collect IR pkg → **Full vs Selective Isolation**, Quarantine file | Scheduled tasks, Run keys, services before releasing isolation |
+| **Email & Collab** | 17 | Threat Explorer (Plan 2) + `UrlClickEvents` | **Soft-delete** cluster + Submit + TABL block + Attack Disruption | Users who **already clicked**, internal forwards, Teams links |
+| **Identity & SaaS** | 18 | Entra ID Protection + MDI + MDCA | **Confirm compromised + Revoke sessions** + Reset pwd + Ban OAuth | **Active tokens**, rogue MFA methods, inbox forwarding rules |
+| **Cloud & Data** | 19 | Defender for Cloud + Purview DLP/Audit | Isolate pod/VM, rotate Key Vault secrets, block service acct | Disabled **CWPP plans** + missing Purview sensitivity impact |
+| **SOAR Automation** | 20 | Sentinel Automation Rules + Logic Apps | Ordered tags/tasks + Teams/SNOW/enrichment Playbooks | Missing **`Automation Contributor`**, Alert vs Incident trigger |
+
+```mermaid
+flowchart LR
+    E["Email\n(Soft-Delete +\nUrlClickEvents)"] --> I["Identity\n(Confirm Compromised +\nRevoke Tokens + OAuth)"]
+    I --> EP["Endpoint\n(IR Pkg + Isolate +\nLive Response)"]
+    EP --> CD["Cloud & Data\n(Defender for Cloud +\nPurview Impact)"]
+    CD --> S["SOAR Closure\n(Playbook Ticket + TP/BP/FP +\nPost-Mortem)"]
+```
 
 ---
 

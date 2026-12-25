@@ -11,9 +11,26 @@
 
 ---
 
-## Step 1 — Capstone Goal
+## Step 1 — Capstone Threat Hunting Blueprint (Days 22–27 Recap)
 
-Execute a complete end-to-end threat hunt: **Hypothesis → KQL Query → Evidence Extraction → MITRE TTP Mapping → Production Detection Rule + Brief Report**.
+Today tests your **complete KQL & hunting workflow** from raw JSON logs to production detection rule + SOC executive brief:
+
+| Stage | Day | Skill Exercised | Golden Check |
+| --- | :---: | --- | --- |
+| **1. Core KQL** | 22 | `where`, `project`, `extend`, `summarize`, `ago()` | Time filter **first**; `=~` & `has` over `==` & `contains` |
+| **2. Correlation & Parsing** | 23 | `let`, `join kind=`, `parse_json`, `mv-expand`, `extract` | Explicit **`kind=`**; small table LEFT; `tostring()` on JSON |
+| **3. Schema Mastery** | 24 | Picking the exact XDR or Sentinel table | **XDR = `Timestamp`** · **Sentinel = `TimeGenerated`** |
+| **4. XDR Hunting** | 25 | Multi-table blast-radius pivots | 30-day default retention; short correlation time window! |
+| **5. Sentinel Hunting** | 26 | Hypothesis → `HuntingBookmark` → Livestream → Workbook | Livestream ≠ 24×7 alerting; use TimeRange parameter! |
+| **6. TI → Detection** | 27 | Parameterized IoC + TTP rule promotion | `arg_max` + `Active` + expiry + `ConfidenceScore` + TTP > IP! |
+
+```mermaid
+flowchart LR
+    H["Hypothesis"] --> K["KQL Pivot\n(Email → Sign-in → Process\n→ Registry → Network → Cloud)"]
+    K --> B["Evidence & Bookmarks\n(MITRE TTP Timeline)"]
+    B --> D["Production Detection\n(Sentinel Rule OR XDR Custom)"]
+    D --> R["Brief SOC Hunt Report\n(Scope + Containment Actions)"]
+```
 
 ---
 

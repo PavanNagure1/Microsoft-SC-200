@@ -11,25 +11,64 @@
 
 ---
 
-## Step 1 — Short Theory + Real Example + Diagram
+## Step 1 — Detailed Theory, Architecture & Real SOC Example
 
-You can create KQL detection rules in **both** Defender XDR (**Custom Detections**) and Sentinel (**Analytics Rules**). On SC-200, know *when* to pick each!
+### 12.1 Defender XDR Custom Detection vs Sentinel Analytics Rule
+Both let you turn KQL queries into automated alerts — knowing **where to place each rule** saves cost, latency, and engineering complexity!
 
-| Dimension | Defender XDR Custom Detection | Sentinel Analytics Rule |
+| Dimension | **Defender XDR Custom Detection** | **Sentinel Analytics Rule** |
 | --- | --- | --- |
-| **Data Scope** | **Defender XDR tables only** (`Device*`, `Email*`, `Identity*`, `CloudAppEvents`) | **Any Log Analytics table** (M365 + Azure + Firewalls + AWS + Syslog!) |
-| **Native Auto-Action** | ✅ **Direct native actions!** Isolate device, quarantine file, collect IR package, mark user compromised, soft-delete email! | Needs **Automation Rule → Logic App Playbook** |
-| **Lookback Window** | Runs **continuous (NRT)**, `1h`, `3h`, `12h`, `24h` | `1m (NRT)` up to `14d` |
-| **Required Columns** | **`Timestamp`**, **`ReportId`**, and at least one **entity column** (`DeviceId`, `AccountObjectId`, `SHA1`/`SHA256`, `NetworkMessageId`, etc.) | Any columns + Entity Mapping UI |
+| **Allowed Tables** | **Defender XDR tables ONLY** (`Device*`, `Email*`, `Identity*`, `CloudAppEvents`, `Alert*`) | **ALL Log Analytics tables** (Azure, Entra, Firewalls, AWS, GCP, Syslog/CEF, *plus* synced XDR tables!) |
+| **Extra Ingestion Cost?** | **Free!** Included with Defender XDR license | Pays Log Analytics ingestion (unless free connector) |
+| **Direct Automated Response Actions** | ✅ **Native, zero-code!** Isolate device, collect IR package, run AV scan, quarantine/allow/block file, mark user compromised, revoke/force reset, soft-delete email! | Needs **Automation Rule → Logic App Playbook** (extra build + RBAC) |
+| **Run Frequency** | **`Continuous (NRT)`**, `1h`, `3h`, `12h`, `24h` | `1m (NRT)` or `5m–14d (Scheduled)` |
+| **Lookback Window** | Max **30 days** (Advanced Hunting retention!) | Up to **14 days** (on Analytics tier) |
+| **Mandatory Output Columns** | **`Timestamp`**, **`ReportId`**, and **≥ 1 entity column** (`DeviceId`, `AccountObjectId`/`AccountSid`, `SHA1`/`SHA256`, `NetworkMessageId`, `RecipientEmailAddress`, etc.) | Any columns + UI Entity Mapping |
+| **NRT Limitations** | Single-table only (no `join`/`union`!), limited operators | No `join`/`union`, no cross-workspace |
 
-### Mandatory Columns Rule (Memorize!)
+### 12.2 The 3 Mandatory Columns (SC-200 Number-One Gotcha!)
+Whenever you click **"Create detection rule"** inside Advanced Hunting, Defender XDR validates your query output for **three required fields**:
+1. **`Timestamp`** — exact event time (not renamed!).
+2. **`ReportId`** — unique event identifier used for deduplication/correlation.
+3. **At least ONE supported Entity ID** matching the **Impacted Assets** you pick:
+   - Device → `DeviceId` (or `DeviceName`)
+   - User / Account → `AccountObjectId`, `AccountSid`, `AccountUpn`, or `InitiatingProcessAccountObjectId`
+   - File → `SHA1`, `SHA256`, or `InitiatingProcessSHA1`/`SHA256`
+   - Email → `NetworkMessageId` **AND** `RecipientEmailAddress`
+
+> **The `summarize` Trap (How Everyone Breaks It!):**
+> Running `| summarize Count = count() by DeviceName, FileName` **destroys both `Timestamp` and `ReportId`** — and Defender greys out *"Create detection rule"*!
+> **Clean Fix:** Use **`arg_max(Timestamp, *)`** inside `summarize` (preserves `Timestamp`, `ReportId`, and entity columns cleanly!) or drop `summarize` if counting isn't required:
+> ```kql
+> DeviceProcessEvents
+> | where FileName =~ "certutil.exe" and ProcessCommandLine has_any ("-urlcache", "http")
+> | summarize arg_max(Timestamp, *), Hits = count() by DeviceId
+> | project Timestamp, ReportId, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, Hits
+> ```
+
+### 12.3 Native Automated Actions You Can Attach Directly
+Depending on the **Impacted Entity** mapped in the rule wizard, Defender XDR can automatically fire:
+- **On Device (`DeviceId`):** *Isolate device* (Full/Selective), *Collect investigation package*, *Run antivirus scan*, *Initiate Automated Investigation (AIR)*, *Restrict app execution*.
+- **On File (`SHA1` / `SHA256`):** *Allow/Block file indicator*, *Quarantine file*.
+- **On User (`AccountObjectId` / `UPN`):** *Mark user as compromised*, *Disable user*, *Force password reset*.
+- **On Email (`NetworkMessageId` + `RecipientEmailAddress`):** *Move to Junk/Deleted Items (Soft-delete)*, *Delete email (Hard-delete)*.
+
+### 12.4 Query Validation Flow Diagram
 
 ```mermaid
 flowchart LR
-    AH["Advanced Hunting\nKQL Query"] --> CHK{"Includes:\n1. Timestamp\n2. ReportId\n3. Entity ID column?"}
-    CHK -->|"Yes!"| CD["Custom Detection Rule\n(Can auto-isolate / quarantine!)"]
-    CHK -->|"No (e.g. summarize dropped them)"| ERR["Button Disabled / Fails!\nMust preserve Timestamp + ReportId"]
+    AH["Advanced Hunting\nKQL Query\n(XDR Tables Only)"] --> CHK{"Returns ALL 3?\n1. Timestamp\n2. ReportId\n3. Entity ID column"}
+    CHK -->|"Yes!"| CD["Custom Detection Rule\n(Continuous NRT / 1h / 3h / 12h / 24h)"]
+    CD --> ACT["Direct Native Action:\nIsolate / Quarantine / Soft-Delete / Mark Compromised"]
+    CHK -->|"No (dropped by summarize!)"| FIX["Fix with arg_max(Timestamp, *)\nor remove summarize"]
+    FIX --> CHK
 ```
+
+### 12.5 Common Exam Traps
+- **Trap 1:** Trying to build a Defender XDR Custom Detection on **`CommonSecurityLog`**, **`SigninLogs`**, or **`AzureActivity`** — those are **Sentinel/Log Analytics tables**, NOT XDR tables!
+- **Trap 2:** Forgetting **`ReportId`** when projecting custom columns (`| project Timestamp, DeviceId, FileName` fails — add **`ReportId`**!).
+- **Trap 3:** Picking **`Continuous (NRT)`** on a query containing a **`join`** — XDR NRT supports single-table queries only! Switch frequency to `1h` (or rewrite single-table).
+- **Trap 4:** Selecting **"Isolate device"** as an automated action on a **noisy, un-tuned** custom detection — could isolate 200 employee laptops from one false positive!
 
 ---
 
@@ -62,9 +101,9 @@ Open the dedicated lab sheet: **[🧪 Day 12 Lab — Convert Hunting Query & Bre
 ## Step 5 — Final Notes, Official Links & Git Commit
 
 ### Key Exam Takeaways
-- **Required columns for Defender XDR Custom Detection:** `Timestamp`, `ReportId`, AND at least one entity identifier (`DeviceId`, `SHA1`, `AccountSid`, `NetworkMessageId`, `RecipientEmailAddress`, etc.).
-- **Gotcha with `summarize`!** If you aggregate with `summarize count() by DeviceName`, you **drop `Timestamp` and `ReportId`** — use `arg_max(Timestamp, ReportId, DeviceId, ...)` or `take_any()` to keep them!
-- Use **Defender Custom Detection** for fast **native containment** on XDR data; use **Sentinel** when joining **third-party/Azure/firewall logs** or custom Logic Apps.
+- **Mandatory columns:** `Timestamp` + `ReportId` + at least one supported **Entity ID** (`DeviceId`, `SHA1`/`SHA256`, `AccountObjectId`/`Sid`, `NetworkMessageId`+`RecipientEmailAddress`).
+- Preserve dropped columns after `summarize` with **`arg_max(Timestamp, *)`**.
+- **Custom Detection** = XDR tables only + **free + native auto-remediation**. **Sentinel Analytics Rule** = third-party/Azure/cross-source logs + Logic Apps SOAR.
 
 ### Verified Official Microsoft Learn Links
 - [Microsoft Defender XDR Documentation](https://learn.microsoft.com/en-us/defender-xdr/)

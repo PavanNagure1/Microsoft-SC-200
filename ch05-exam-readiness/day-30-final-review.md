@@ -11,12 +11,33 @@
 
 ---
 
-## Step 1 — Final Sprint Rules
+## Step 1 — Final Sprint Strategy & Exam-Day Execution
 
-Today is **active recall + confidence**, NOT cramming brand-new topics!
-- Write your **1-page SC-200 cheat sheet from memory** first.
-- Compare against **[99-chapter-summary.md](./99-chapter-summary.md)** and the **official SC-200 Study Guide**.
-- Do one short rapid-fire drill on your **weakest 20%** only.
+Today is **active recall + calm readiness** — NOT cramming brand-new topics!
+
+### 30.1 The 3 Final Readiness Benchmarks
+1. **Consistent Score:** **`80%+`** on official Microsoft Learn practice assessment & blind re-runs of your 4 chapter quizzes (`32+/40`).
+2. **Blank-Page Recall:** Write your **1-page SC-200 cheat sheet from memory** (Step 2 below) and verify against **[99-chapter-summary.md](./99-chapter-summary.md)**.
+3. **Rapid-Fire Weakest 20%:** Score `8+/10` on **[Day 30 Rapid-Fire Drill](./labs/day-30-lab-rapid-fire-drill.md)**.
+
+### 30.2 Smart Time Management Inside the Real Exam
+- **Watch the Clock:** Never burn > 2 minutes stuck on one tricky question — pick your best educated choice, **mark for review**, and keep moving!
+- **Case Studies Warning:** Remember that once you **submit/leave a case study section**, you normally **cannot return** to change those answers — review flagged case-study questions *before* clicking Next!
+- **Using Open-Book Microsoft Learn (Available in Role-Based Exams):**
+  - **Use it ONLY** to double-check *one specific fact* (exact RBAC role name, table column, port, or NRT limit).
+  - **Do NOT** read long tutorials — you'll run out of time!
+- **Read the Constraint Words Twice:** **`FIRST`**, **`LEAST administrative effort`**, **`LOWEST cost`**, **`LEAST privilege`**, **`EACH correct answer presents a complete solution`**.
+
+### 30.3 Portal-to-Task Instant Recall Table
+| If the Question Says… | Open This Portal / Blade |
+| --- | --- |
+| Unified RBAC, Device Groups, Onboarding, ASR reports, AIR, Email alerts, Alert tuning | **`security.microsoft.com` (Defender portal)** |
+| Threat Explorer, Safe Links, Safe Attachments, Anti-Phishing, Submissions, TABL | **`security.microsoft.com` → Email & collaboration** |
+| Shadow IT / Cloud Discovery, OAuth apps, Session & Activity Policies | **`security.microsoft.com` → Cloud apps** |
+| Log Analytics tiers, Content Hub, AMA/DCR, Watchlists, Analytics Rules, Automation/Playbooks, Workbooks, Hunting | **Azure Portal → Microsoft Sentinel** *(or unified Defender portal!)* |
+| Risky Users, Risky Sign-ins, Conditional Access risk policies, PIM | **`entra.microsoft.com`** |
+| Sensitivity labels, DLP, Insider Risk Management, Unified Audit Log | **`purview.microsoft.com`** |
+| Secure Score, CSPM, CWPP plans (Servers/Containers/Storage/SQL/Key Vault), JIT VM Access | **Azure Portal → Defender for Cloud** |
 
 ---
 

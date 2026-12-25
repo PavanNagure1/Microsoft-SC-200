@@ -11,25 +11,57 @@
 
 ---
 
-## Step 1 — Short Theory + Real Example + Diagram
+## Step 1 — Detailed Theory, Architecture & Real SOC Example
 
-Great SOC analysts **don't stop after reading a threat report** — they turn IoCs and TTPs into **automated, repeatable detections**!
+### 27.1 Closing the Loop: Threat Report → Active Defense
+Reading a threat intelligence report (from CISA, Microsoft Security Blog, ISAC, or vendor advisory) does **nothing** to protect your company until you **operationalize it**! Turn every report into **both** fast **IoC sweeps** *and* durable **behavior (TTP) detections**.
 
-### The Threat Report → Detection Pipeline
-1. **Extract IoCs + TTPs:** Separate *ephemeral IoCs* (IPs/domains — expire fast!) from *durable behaviors* (registry persistence, LOLBin patterns — Pyramid of Pain!).
-2. **Retroactive Hunt (KQL):** Parameterize using **`ThreatIntelligenceIndicator`** or **`_GetWatchlist()`** so you can update indicators **without editing rule KQL**.
-3. **Validate & Reduce Noise:** Check false-positive rate over the last 7–30 days.
-4. **Operationalize:** Promote into a **Sentinel Scheduled Analytics Rule** (with entity mapping + MITRE tactic) AND/OR **Defender Custom Indicator** (block hash/IP/domain in MDE!).
+### 27.2 The Pyramid of Pain (Why TTP Detections Beat Hardcoded IPs!)
+From **easiest for attackers to change** (bottom) to **hardest to change** (top):
+1. **Hash Values (`SHA256`):** Trivial — change 1 byte and hash changes! *(Still great for immediate blocking!)*
+2. **IP Addresses:** Easy — spin up a new cloud VPS in 30 seconds!
+3. **Domain Names:** Simple — register a fresh lookalike domain!
+4. **Network / Host Artifacts:** Moderate — user-agent strings, named mutexes, dropped paths (`C:\Users\Public\svc.exe`).
+5. **Tools:** Tough — attackers must swap Cobalt Strike / custom loader.
+6. **TTPs (Tactics, Techniques & Procedures):** **PAINFUL!** E.g., *Office spawning hidden PowerShell*, *`rundll32` executing DLL from `C:\Users\Public\`*, *HKCU Run-key persistence* — **catches the attacker even after they swap ALL IPs, domains, and hashes!**
+
+### 27.3 Step-by-Step Operationalization Pipeline
+1. **Parse & Classify the Report:**
+   - Extract **ephemeral IoCs** (IPs, domains, URLs, hashes) → upload to **Threat Intelligence (`ThreatIntelligenceIndicator`)** + **Defender Custom Indicators** (proactive Block!).
+   - Extract **durable TTPs** (process trees, command-line flags, registry keys, scheduled tasks) → draft **KQL behavior hunt**!
+2. **Parameterize (NEVER Hardcode Changing IoCs!):**
+   - Instead of pasting `where DestinationIP in ("198.51.100.1", ...)` across 12 analytics rules (nightmare to maintain and expires invisibly!), reference:
+     - **`ThreatIntelligenceIndicator`** (deduped via `arg_max`, filtered by `Active == true`, `ExpirationDateTime > now()`, `ConfidenceScore >= 75`)!
+     - **`_GetWatchlist('CampaignIoCs')`** (for curated, rapid analyst-managed lists!).
+3. **Retroactively Hunt (Look Back 14–30+ Days!):**
+   - Run the query against **historical logs** *first* to check whether the attacker **already** visited your tenant before today's report dropped!
+4. **Validate Noise & Measure False Positives:**
+   - Check hit volume and distinct hosts/users over 7–30 days. Tune exclusions narrowly (never broad wildcards!).
+5. **Promote to Production Detection (Detection-as-Code!):**
+   - **Sentinel Scheduled Analytics Rule** (with **Entity Mapping**, **MITRE Tactics**, **Lookback >= Frequency + latency buffer**, and **Playbook hook**) — for cross-source/firewall/identity detection!
+   - **Defender XDR Custom Detection** (with **`Timestamp`**, **`ReportId`**, entity ID, and optional native action!) — for fast, free endpoint/email/cloud detection!
+   - **Defender Custom Indicator** (Block hash/IP/URL/domain) — stops future execution proactively!
+
+### 27.4 Threat Report → Detection Pipeline Diagram
 
 ```mermaid
 flowchart LR
-    R["Threat Report\n(IPs, Hashes, Reg Keys, TTPs)"] --> H["Parameterized KQL Hunt\n(_GetWatchlist / TI Table)"]
-    H --> T{"True Hits or\nNoise?"}
-    T -->|"Noise"| TU["Refine Filters /\nConfidence >= 75"]
+    R["Threat Report / Advisory\n(IPs, Hashes, Reg Keys, TTPs)"] --> S1["1. Load IoCs into TI /\nWatchlist + Block Indicators"]
+    R --> S2["2. Write Parameterized\nIoC + Durable TTP KQL"]
+    S1 --> S2
+    S2 --> H["3. Retroactive Hunt\n(Past 14-30+ Days!)"]
+    H --> V{"False Positives\nToo High?"}
+    V -->|"Yes"| TU["Tune Confidence /\nAdd Narrow Exception"]
     TU --> H
-    T -->|"Validated!"| D1["Sentinel Scheduled Rule\n(Ongoing Alerting)"]
-    T -->|"Validated!"| D2["Defender Custom Indicator\n(Proactive Block!)"]
+    V -->|"Clean Signal!"| P1["4a. Sentinel Scheduled Rule\n(Entity Map + MITRE + SOAR)"]
+    V -->|"Clean Signal!"| P2["4b. XDR Custom Detection\n(Timestamp + ReportId + Entity)"]
 ```
+
+### 27.5 Common Exam Traps
+- **Trap 1:** **Hardcoding 50 IP addresses** inside KQL across multiple rules instead of centralizing in **`ThreatIntelligenceIndicator`** or a **Watchlist (`_GetWatchlist`)**!
+- **Trap 2:** Forgetting to **retroactively hunt** historical logs when a new threat advisory arrives (only alerting *going forward* misses an attacker who arrived last week!).
+- **Trap 3:** Relying **only on SHA256 hashes & IPs** without adding a **behavior/TTP rule** (easy attacker evasion!).
+- **Trap 4:** Querying `ThreatIntelligenceIndicator` **without `arg_max(TimeGenerated, *) by IndicatorId`**, `Active == true`, and `ExpirationDateTime > now()`!
 
 ---
 
@@ -64,9 +96,10 @@ Open the dedicated lab sheet: **[🧪 Day 27 Lab — Parameterized TI/Watchlist 
 ## Step 5 — Final Notes, Official Links & Git Commit
 
 ### Key Exam Takeaways
-- **Never hardcode 50 changing IPs inside KQL rules** — feed them via **`ThreatIntelligenceIndicator`** or a **Watchlist (`_GetWatchlist`)**!
-- **Pyramid of Pain:** Blocking hashes/IPs is quick, but **detecting attacker behaviors/TTPs** (like registry Run keys + LOLBins) survives attacker infrastructure swaps!
-- Always **deduplicate `ThreatIntelligenceIndicator`** (`summarize arg_max(TimeGenerated, *) by IndicatorId`) and check `Active == true` + `ExpirationDateTime > now()`.
+- **Parameterize with TI / Watchlists** — never hardcode volatile IoCs across dozens of rules!
+- Pair **short-lived IoC blocks/hunts** with **durable TTP detections** (Pyramid of Pain!).
+- Always **hunt retroactively** first, tune noise, then promote to **Scheduled Analytics Rules / XDR Custom Detections / Custom Indicators**.
+- Always dedupe **`ThreatIntelligenceIndicator`** (`arg_max` + `Active` + unexpired + `ConfidenceScore`).
 
 ### Verified Official Microsoft Learn Links
 - [Microsoft Sentinel Documentation](https://learn.microsoft.com/en-us/azure/sentinel/)

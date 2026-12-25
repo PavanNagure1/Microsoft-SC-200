@@ -11,28 +11,55 @@
 
 ---
 
-## Step 1 — Short Theory + Real Example + Diagram
+## Step 1 — Detailed Theory, Architecture & Real SOC Example
 
-**Advanced Hunting** in Microsoft Defender XDR gives you **30 days** of raw cross-workload telemetry (`Device*`, `Email*`, `Identity*`, `CloudAppEvents`, `AlertInfo`, `AlertEvidence`) in one fast KQL workbench!
+### 25.1 What Makes Defender XDR Advanced Hunting Special
+**Advanced Hunting** (`security.microsoft.com` → **Hunting → Advanced hunting**) gives you a unified, blazing-fast KQL workbench over **30 days of raw cross-workload telemetry** (`Device*`, `Email*`, `Identity*`, `CloudAppEvents`, `AlertInfo`, `AlertEvidence`).
 
-### Blast-Radius Pivoting
-Start with **one clue** (e.g., compromised account `alice@`) and pivot across every table to map the **full blast radius**:
-- **Devices** she logged into (`DeviceLogonEvents` → `DeviceId`)
-- **Processes / Files** spawned (`DeviceProcessEvents`, `DeviceFileEvents` → `SHA256`)
-- **Network C2** contacted (`DeviceNetworkEvents` → `RemoteIP`)
-- **Emails** she received or forwarded (`EmailEvents` → `NetworkMessageId`)
-- **Cloud apps / downloads** touched (`CloudAppEvents` → `Application`, `IPAddress`)
+- **Built-in Schema Browser & Query Samples:** Explore tables, column descriptions, and Microsoft's community queries directly inside the left pane.
+- **Query Modes:** Run ad-hoc **Hunts**, save **Shared Queries** for your SOC team, **Save to Custom Detection**, **Export CSV**, or click **Take actions** directly on returned devices, files, emails, or users!
+- **Built-in Limits to Know:**
+  - **Retention:** **30 days** default raw telemetry! *(Anything older requires **Microsoft Sentinel** or Event Hub/Storage export!)*
+  - **CPU/Row Caps:** Queries timeout after ~10 minutes and display up to **10,000 rows** in the portal preview (aggregate with `summarize` or tighten time windows!).
+  - **Schema Difference:** Uses **`Timestamp`** (never `TimeGenerated`!).
 
-Also use **Defender Threat Intelligence (TI) context** & **Attack Paths / Hunting Graphs** in the portal to visually trace entity relationships and jump directly to **"Take actions"** (isolate, quarantine, disable)!
+### 25.2 The "Blast Radius" Pivoting Methodology
+Great threat hunters never stop at the **first alert or laptop**! Given **any single seed artifact** (account, device, IP, hash, or email sender), pivot **outward** across every table to find *every* affected entity:
+
+| Starting Seed | Pivot Query / Table | Discovers |
+| --- | --- | --- |
+| **Compromised User (`alice@`)** | `DeviceLogonEvents`, `EmailEvents`, `CloudAppEvents`, `IdentityLogonEvents` | Every laptop she touched, emails forwarded, SaaS files downloaded, AD logons |
+| **Compromised Device (`DeviceId`)** | `DeviceProcessEvents`, `DeviceFileEvents`, `DeviceRegistryEvents`, `DeviceNetworkEvents` | Malware dropped, persistence added, C2 IPs/ports, other logged-on users |
+| **Malicious File Hash (`SHA256`)** | `DeviceFileEvents`, `DeviceProcessEvents`, `EmailAttachmentInfo` | **Every other host or inbox** carrying the exact same malware binary! |
+| **C2 IP / Domain (`RemoteIP` / `RemoteUrl`)** | `DeviceNetworkEvents`, `EmailUrlInfo`, `UrlClickEvents` | Other infected endpoints beaconing to the same attacker server |
+| **Phishing Sender / Domain** | `EmailEvents` → `UrlClickEvents` | Every recipient + exactly **who clicked**! |
+
+> **Why Short Time-Window Correlation Matters:** Joining `DeviceProcessEvents` and `DeviceNetworkEvents` on `DeviceId` *alone* matches a Word macro from Monday with a browser connection on Friday! Always add a tight temporal join filter like:
+> `| where NetTime between (ProcTime .. (ProcTime + 5m))`
+
+### 25.3 Hunting Graphs, Defender TI & Query Actions
+- **Attack Story / Hunting Graphs (Graph-based Investigation):** Visually connects entities (`User → Device → Process → File → IP → Email`) so you spot lateral hops and shared infrastructure instantly!
+- **Microsoft Defender Threat Intelligence (MDTI) Integration:** Enrich discovered IPs, domains, hashes, and CVEs with **reputation scores, actor profiles, passive DNS, WHOIS, and SSL certs** right inside the Defender portal!
+- **Go Hunt:** From almost any alert, Device Timeline event, or Email entity page, click **`Go hunt`** — Defender auto-writes the KQL query pre-filled with that entity's IDs!
+- **Take Actions Right From Results:** Select rows containing `DeviceId`, `SHA256`, `NetworkMessageId`, or `AccountObjectId` → click **Take actions** to isolate, quarantine, soft-delete, or force password reset directly without leaving Advanced Hunting!
+
+### 25.4 Blast Radius Pivot Diagram
 
 ```mermaid
 flowchart TD
-    U["Compromised User\nalice@contoso.example"] --> D["DeviceLogonEvents\n(WKSTN-14, SRV-FILE02)"]
-    U --> E["EmailEvents\n(Forwarded 12 mails)"]
+    U["Seed: Compromised User\nalice@contoso.example"] --> D["DeviceLogonEvents\n(WKSTN-14, SRV-FILE02)"]
+    U --> E["EmailEvents\n(12 external forwards)"]
     U --> C["CloudAppEvents\n(Bulk SharePoint download)"]
-    D --> P["DeviceProcessEvents\n(powershell → update.exe)"]
-    P --> N["DeviceNetworkEvents\n(C2 IP: 203.0.113.77)"]
+    D --> P["DeviceProcessEvents\n(winword → powershell → svc.exe)"]
+    P -->|"Time Window: +5m!"| N["DeviceNetworkEvents\n(C2 IP: 203.0.113.77)"]
+    N --> O["Pivot BACK on RemoteIP:\nFind 3 OTHER infected hosts!"]
 ```
+
+### 25.5 Common Exam Traps
+- **Trap 1:** Querying `where Timestamp > ago(60d)` inside Defender XDR Advanced Hunting expecting hits from **45 days ago** → **30-day default retention!** Use **Sentinel** for > 30 days!
+- **Trap 2:** Joining two `Device*` tables on `DeviceId` **without a correlation time window** (`between (t .. t+5m)`) — explodes row count with unrelated events!
+- **Trap 3:** Pivoting only on `DeviceName` instead of **`DeviceId`** (hostnames can be renamed or reused; `DeviceId` is globally unique!).
+- **Trap 4:** Forgetting that **Advanced Hunting uses `Timestamp`**, not `TimeGenerated`!
 
 ---
 
@@ -65,9 +92,9 @@ Open the dedicated lab sheet: **[🧪 Day 25 Lab — Multi-Table XDR Blast-Radiu
 ## Step 5 — Final Notes, Official Links & Git Commit
 
 ### Key Exam Takeaways
-- **Advanced Hunting retention** in Defender XDR is **30 days** by default (export/connect to Sentinel for longer!).
-- Pivot using **strong unique keys:** `DeviceId`, `SHA256`, `NetworkMessageId`, `AccountObjectId`.
-- You can promote any Advanced Hunting query straight into a **Custom Detection Rule** (remember `Timestamp`, `ReportId`, entity ID!) or click **Take actions** directly from results.
+- **30-day default retention** in Defender XDR Advanced Hunting (export/connect to Sentinel for longer!).
+- Pivot on **unique immutable IDs** (`DeviceId`, `SHA256`, `NetworkMessageId`, `AccountObjectId`) with **tight time windows**.
+- Use **`Go hunt`**, **MDTI context**, and **`Take actions`** directly from query results; promote proven hunts to **Custom Detections**!
 
 ### Verified Official Microsoft Learn Links
 - [Microsoft Defender XDR Documentation](https://learn.microsoft.com/en-us/defender-xdr/)

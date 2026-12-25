@@ -11,28 +11,62 @@
 
 ---
 
-## Step 1 — Short Theory + Real Example + Diagram
+## Step 1 — Detailed Theory, Architecture & Real SOC Example
 
-Analysts constantly mix up **Threat Intelligence (TI)** and **Watchlists** — on SC-200 they have **different jobs**:
+### 10.1 Threat Intelligence (TI) vs Watchlists — Core Distinction
+Analysts often mix these up because *both* enrich KQL queries. Keep them crystal clear:
 
-| Feature | Threat Intelligence (`ThreatIntelligenceIndicator`) | Watchlists (`_GetWatchlist('Name')`) |
+| Feature | **Threat Intelligence (`ThreatIntelligenceIndicator`)** | **Watchlists (`_GetWatchlist('Alias')`)** |
 | --- | --- | --- |
-| **Purpose** | External/internal **bad indicators** (IoCs): IPs, domains, URLs, file hashes | **Internal reference context**: VIP users, critical servers, approved scanners, terminated staff |
-| **Ingestion** | **TAXII 2.0/2.1**, **Threat Intelligence Upload API**, **Defender TI / MDTI**, manual portal | **CSV file upload** (SearchKey column required!) |
-| **Lifecycle** | Has **Confidence Score (0–100)**, **Expiration / ValidUntil**, **Active**, **Tags**, **TLP** | Updated by analysts/automation; static reference until modified |
-| **Used In** | TI Map analytics rules + Defender custom indicators + hunting joins | Enriching rules, excluding known-good hosts, prioritizing VIP incidents |
+| **Core Purpose** | External/internal **bad indicators (IoCs)** attackers use | **Internal business context** (good, sensitive, or special assets/users) |
+| **Typical Data** | Malicious IPv4/IPv6, domains, URLs, file hashes (`MD5`/`SHA1`/`SHA256`), sender emails | VIP execs, break-glass accounts, critical servers, approved vuln scanners, terminated employees, subnet→site map |
+| **Ingestion Methods** | **TAXII 2.0 / 2.1**, **TI Upload API**, **Microsoft Defender TI (MDTI)**, Logic Apps, **Manual portal entry** | **CSV upload** (or Azure Storage URL), **Sentinel REST API / Logic App**, manual UI |
+| **Lifecycle Metadata** | `Active`, `ExpirationDateTime` (`ValidUntil`), `ConfidenceScore` (`0–100`), `Tags`, `ThreatType`, `TLP` | `SearchKey` (required unique indexed column!), `_DTItemId`, `LastUpdatedTimeUTC` |
+| **Built-In Rules** | **TI Map Analytics Rule templates** (auto-match IP/Domain/URL/Hash!) | Referenced inside custom KQL via **`_GetWatchlist('Alias')`** |
+| **Max Scale** | Millions of indicators supported | Up to ~3.8 MB / ~50k rows per CSV upload (use Blob/externaldata if huge) |
 
-### Watchlist & TI Enrichment Flow
+### 10.2 Deep Dive: Threat Intelligence Feeds & Lifecycle
+- **STIX / TAXII:** Standard open-source protocol pair! **STIX** is the *JSON data format* describing threats/IoCs; **TAXII 2.0 / 2.1** is the *HTTPS transport protocol* pulling them into Sentinel!
+- **TLP (Traffic Light Protocol):** Controls sharing sensitivity:
+  - `TLP:RED` (named recipients only) · `TLP:AMBER` (org + need-to-know clients) · `TLP:GREEN` (community) · `TLP:CLEAR` (public).
+- **Mandatory Hygiene When Querying `ThreatIntelligenceIndicator`:**
+  Every time an indicator is updated (e.g., confidence lowered or deactivated), Sentinel appends a **new row** with the same `IndicatorId`! Therefore **always** run this 3-step cleanup:
+  ```kql
+  ThreatIntelligenceIndicator
+  | where TimeGenerated > ago(14d)
+  | summarize arg_max(TimeGenerated, *) by IndicatorId   // 1. Keep ONLY latest state!
+  | where Active == true                                  // 2. Drop deactivated IoCs!
+  | where ExpirationDateTime > now()                      // 3. Drop expired/stale IoCs!
+  | where ConfidenceScore >= 75                           // 4. Filter low-confidence noise!
+  ```
+- **Why Stale IPs Destroy Signal:** Cloud IPs (AWS, Azure, Cloudflare) get **reassigned constantly**. An IP hosting malware 6 months ago might host a legitimate customer API today! Always set realistic expiration windows (e.g., **7–30 days for IPs**, **30–90 days for domains**, **longer for file hashes**).
+
+### 10.3 Deep Dive: Sentinel Watchlists
+- **Watchlist Alias:** Internal name passed to KQL (`_GetWatchlist('VIPUsers')`) — *case-sensitive* and no spaces!
+- **`SearchKey` (Exam Favorite!):** The **indexed column** Sentinel requires during creation (e.g., `UserPrincipalName`, `IPAddress`, `HostName`). Pick a **unique, frequently joined column** for fast lookups!
+- **Three Common SC-200 Watchlist Patterns:**
+  1. **Prioritization (Enrichment):** Join `SigninLogs` against `VIPUsers` → bump severity from Medium to **High** if CEO/CFO/BreakGlass!
+  2. **Allow-Listing / Exclusion:** Use **`leftanti`** join against `ApprovedScanners` so vulnerability scanners don't flood the queue!
+  3. **Investigation Context:** Map internal CIDR/subnet IPs to `OfficeLocation` + `OwnerTeam` + `Criticality`.
+- **Note on Size / Limits:** Keep `Watchlist` joins efficient by putting `_GetWatchlist()` inside a **`let` variable on the LEFT side** of the join!
+
+### 10.4 Watchlist & TI Enrichment Diagram
 
 ```mermaid
 flowchart LR
-    T["TI Feeds\n(TAXII / MDTI / API)"] --> TI["ThreatIntelligenceIndicator\n(Filter: Active == true & Expiration > now())"]
-    C["VIP / Asset CSV\n(SearchKey = UPN / IP)"] --> WL["Watchlist\n(_GetWatchlist('VIPUsers'))"]
-    L["Raw Log Event\n(SigninLogs / Firewall)"] --> J["KQL Analytics / Hunt"]
+    T["TI Feeds\n(TAXII 2.x / MDTI / API)"] --> TI["ThreatIntelligenceIndicator\n(arg_max + Active + Unexpired + Confidence)"]
+    C["Internal CSV\n(SearchKey = UPN / IP / Host)"] --> WL["Watchlist\n(_GetWatchlist('VIPUsers'))"]
+    L["Raw Log Event\n(SigninLogs / CommonSecurityLog)"] --> J["KQL Analytics Rule / Hunt"]
     TI --> J
     WL --> J
-    J --> A["Enriched High-Priority Alert!"]
+    J --> A["Enriched High-Priority Alert\n(Low False Positives!)"]
 ```
+
+### 10.5 Common Exam Traps
+- **Trap 1:** Using a **Watchlist** to ingest 100,000 live threat-feed IPs (use **TI / TAXII / MDTI**!).
+- **Trap 2:** Querying `ThreatIntelligenceIndicator` **without** `arg_max(TimeGenerated, *) by IndicatorId`, `Active == true`, and `ExpirationDateTime > now()` — triggers massive **stale IoC false positives**!
+- **Trap 3:** Confusing **STIX** (data format) with **TAXII** (transport server/connector)!
+- **Trap 4:** Forgetting that **`SearchKey`** is mandatory when creating a Sentinel Watchlist!
 
 ---
 
@@ -66,9 +100,9 @@ Sample file ready to inspect/edit: **[vip-watchlist.csv](./sample-data/vip-watch
 ## Step 5 — Final Notes, Official Links & Git Commit
 
 ### Key Exam Takeaways
-- **TAXII** uses STIX/TAXII 2.x standard to pull external TI feeds into Sentinel's `ThreatIntelligenceIndicator` table.
-- Always **filter TI indicators** for `Active == true`, **unexpired** (`ExpirationDateTime > now()`), and **high `ConfidenceScore`** (e.g., `>= 70`) — otherwise stale IPs flood your SOC!
-- Watchlists require a **`SearchKey`** (unique indexed key column, e.g., `UserPrincipalName` or `IPAddress`) for fast KQL joins with `_GetWatchlist()`.
+- **TI (`ThreatIntelligenceIndicator`)** = bad external/internal IoCs (STIX format over **TAXII 2.0/2.1**, API, MDTI). Always apply **`arg_max` + `Active == true` + `ExpirationDateTime > now()` + `ConfidenceScore`**.
+- **Watchlists (`_GetWatchlist('Alias')`)** = internal reference CSV with a mandatory **`SearchKey`** column.
+- Use **IP expirations wisely** (cloud IPs rotate rapidly!).
 
 ### Verified Official Microsoft Learn Links
 - [Microsoft Sentinel Documentation](https://learn.microsoft.com/en-us/azure/sentinel/)

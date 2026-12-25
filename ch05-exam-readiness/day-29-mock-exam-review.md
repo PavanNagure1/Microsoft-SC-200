@@ -11,18 +11,46 @@
 
 ---
 
-## Step 1 — Exam-Simulation Strategy
+## Step 1 — Detailed Exam-Simulation Strategy & Distractor Patterns
 
-Real **Exam SC-200** rewards **calm triage under time pressure**:
-- **Passing Score:** `700 / 1000` (Aim for **80%+** on practice tests before booking!).
-- **Read the *LAST* sentence first** on long scenario questions ("What should you configure *FIRST*?", "Which minimizes *cost*?", "Which follows *least privilege*?").
-- **Eliminate 2 wrong answers immediately** (legacy MMA, global disable, password-only reset for stolen token, Basic tier for analytics rule, hardcoded IPs).
+### 29.1 How Exam SC-200 Questions Are Structured
+Microsoft role-based exams test **practical decision-making under constraints** — not rote trivia! Expect a mix of:
+- **Case Studies:** Multi-tab business scenarios (environment, existing setup, problem statement, requirements) — *read the **actual question** first, then jump to the relevant requirement tab!*
+- **Drag-and-Drop / Ordered Lists:** Sequencing IR actions (e.g., *token-theft containment order*, *ASR rollout phases*, *connector deployment*).
+- **KQL Drop-Down / Fill-in-the-Blank:** Picking the right table name, `join kind=`, operator (`has` vs `contains`, `mv-expand`, `summarize`), or column (`Timestamp` vs `TimeGenerated`).
+- **Hot Area / Yes-No Series:** *"Does this proposed solution meet the goal?"* — **treat each statement independently!**
+
+### 29.2 The 10 Classic SC-200 "Wrong-Answer Distractors" (Eliminate Immediately!)
+| When You See This Option… | Why It's Usually WRONG! | Pick Instead… |
+| --- | --- | --- |
+| **Legacy MMA / Log Analytics Agent** | Deprecated! | **Azure Monitor Agent (AMA) + DCR (+ Azure Arc)** |
+| **Global Defender AV Exclusion (`C:\`)** | Disables ALL AV scanning! | **Per-rule ASR exclusion** or narrow hash/signer tuning |
+| **ASR straight to Block on Day 1** | Breaks legitimate tools/macros! | **Audit mode (`2`)** → inspect `DeviceEvents` → **Block (`1`)** |
+| **Password reset ONLY for stolen token** | Existing refresh tokens stay valid! | **Confirm Compromised + Revoke sign-in sessions** (+ MFA/OAuth/rules!) |
+| **Basic / Auxiliary tier for an Analytics Rule** | Scheduled/NRT rules can't run on them! | **Analytics tier** (keep Basic/Aux for verbose raw logs!) |
+| **Multiple workspaces "just to organize logs"** | Breaks correlation & raises cost! | **Single workspace** unless residency/tenant split! |
+| **NRT rule with `join` / `union` / cross-workspace** | Unsupported by NRT! | **Scheduled rule (5 min)** |
+| **Custom Detection dropping `Timestamp`/`ReportId`** | Rejected by Defender XDR! | Keep **`Timestamp`**, **`ReportId`**, and an **Entity ID** (`arg_max()`) |
+| **Authorized Red Team closed as `False Positive`** | Detection actually worked correctly! | **`Benign Positive`** |
+| **Livestream for 24×7 alerting** | Stops when session ends! | **Scheduled / NRT Analytics Rule** |
+
+### 29.3 Triage Protocol — Don't Waste Time Reviewing What You Already Know!
+Use the **`< 70%` Confidence Rule**:
+1. While taking the mock exam, write down **every question where you felt `< 70%` sure** — *even if you end up guessing right!*
+2. Grade your exam, then group misses + lucky guesses by **SC-200 Domain**:
+   - **Manage a security operations environment (40–45%)** → Review Ch 1 & Ch 2!
+   - **Respond to security incidents (35–40%)** → Review Ch 3!
+   - **Perform threat hunting (20–25%)** → Review Ch 4!
+3. Redo **every weak topic** as a **5-minute mini-lab** (rewrite the KQL, sketch the RBAC/tier rule, or recite the containment order without notes!).
+
+### 29.4 Simulation Feedback Loop
 
 ```mermaid
 flowchart LR
-    T["Timed Mock Exam\n(Flag <70% Confidence)"] --> R["Review EVERY Missed\n+ Guessed Question"]
+    T["Timed Mock Exam\n(Flag ALL <70% Guesses)"] --> G["Grade by Domain\n(40-45% / 35-40% / 20-25%)"]
+    G --> R["Classify Every Error:\nConcept Gap vs Misread vs Rushed"]
     R --> M["5-Minute Mini-Lab\nper Weak Topic"]
-    M --> U["Update Day Notes +\nLog Score in weekly-scores.md"]
+    M --> U["Update Notes + Log Score\nin weekly-scores.md"]
 ```
 
 ---

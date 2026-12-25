@@ -11,33 +11,71 @@
 
 ---
 
-## Step 1 — Short Theory + Real Example + Diagram
+## Step 1 — Detailed Theory, Architecture & Real SOC Example
 
-Microsoft Sentinel gives you **5 main Analytics Rule types** — picking the **right type** is a classic SC-200 exam question!
+### 11.1 All 5 Microsoft Sentinel Analytics Rule Types (Exam Comparison)
+Choosing the **right rule type** for a scenario is one of the highest-frequency SC-200 exam patterns:
 
-| Rule Type | Speed / Schedule | Best Used For | Key Constraint |
-| --- | --- | --- | --- |
-| **Scheduled** | Every `5 min` to `14 days` | Custom KQL detections, thresholds, joins, aggregations | Supports full KQL, lookback window, event grouping |
-| **NRT (Near-Real-Time)** | Every **1 minute** | Critical single-event alerts (e.g., Break-Glass login, Defender disabled) | **No `join`/`union`**, no cross-workspace, lower lookback (<= ~1 min window)! |
-| **Microsoft Security** | Real-time (built-in) | Turning Defender XDR / Cloud / Purview alerts into Sentinel incidents | Requires connector; zero KQL needed |
-| **Fusion / ML Behavior** | Automatic AI/ML | Multi-stage cross-source attack chains (e.g., phishing + impossible travel + exfil) | Built-in; detects low-and-slow combos |
-| **Threat Intelligence** | Automatic | Matching `ThreatIntelligenceIndicator` IoCs against logs | Built-in TI Map templates |
+| Rule Type | Evaluation Cadence | Custom KQL? | Best For | Key Limits / Exam Gotchas |
+| --- | :---: | :---: | --- | --- |
+| **Scheduled** | Every **`5 min` to `14 days`** | ✅ Full KQL | Thresholds, joins, Watchlists, aggregations, behavioral rules | Lookback `5 min` to `14 days`; **keep Lookback >= Frequency (+ latency buffer)**! |
+| **NRT (Near-Real-Time)** | Every **`1 minute`** | ⚠️ Restricted KQL | Urgent single-event hits (Break-Glass login, Defender disabled, audit log cleared `1102`) | **NO `join`**, **NO `union`**, **NO cross-workspace**, **NO `_GetWatchlist` join!** Fixed ~1-min sliding window! |
+| **Microsoft Security** | Real-time (built-in) | ❌ No KQL | Converting Defender XDR / Cloud / Purview alerts directly into Sentinel incidents | Needs matching connector; filters by severity/alert text only *(Avoid duplicating alerts if Unified XDR sync is already active!)* |
+| **Fusion (Advanced Multistage)** | Continuous AI/ML | ❌ Built-in | **Low-and-slow multi-stage attacks** correlating alerts & anomalies across products (e.g., phishing + risky sign-in + exfil) | On by default; **120+ multi-stage scenarios** — can tune source severity/connectors |
+| **Threat Intelligence** | Automatic | ❌ Built-in | Matching `ThreatIntelligenceIndicator` IoCs (IP, domain, hash, email) against logs | Uses built-in **TI Map** logic; remember you can also use **Scheduled rules** for custom confidence filters! |
 
-### Crucial Scheduled Rule Tuning Knobs
-- **Query Frequency:** How often the rule runs (e.g., every `1h`).
-- **Lookback Period:** How far back the query scans (usually `>=` Frequency! e.g., `1h` or `1h10m` buffer for **ingestion latency**).
-- **Entity Mapping:** Maps columns (`Account`, `IP`, `Host`, `FileHash`, `URL`) so incidents get graphs, SOAR enrichment, and deduplication!
-- **Alert Grouping:** Group multiple alerts into **one incident** (reduces noise) vs **trigger alert per event**.
-- **Suppression:** Pause re-triggering for the same entity for e.g. `5 hours`.
+*(Bonus: **ML Behavior Analytics** templates — e.g., anomalous SSH/RDP logins — run proprietary ML models behind the scenes without exposing editable KQL.)*
+
+### 11.2 Every Crucial Tuning Knob on a Scheduled Rule
+1. **Query Frequency:** How often the rule executes (e.g., `1h`).
+2. **Lookup Data From the Last (Lookback Period):** How far back the query looks (e.g., `1h15m`).
+   - **CRITICAL RULE:** `Lookback >= Frequency + Ingestion Latency Buffer`!
+   - If `Frequency = 1h` and `Lookback = 15m`, **45 minutes out of every hour are completely blind!**
+   - Even if `Frequency = 1h` and `Lookback = 1h`, a log arriving **6 minutes late** falls outside the window forever! Add a small overlap buffer (e.g., `+5m` to `+15m`) AND enable **Alert Grouping / Suppression** to handle any duplicate hit cleanly!
+3. **Alert Threshold:** `Trigger alert if query results > 0` (most common when using `summarize` + `where Count >= 15` inside KQL).
+4. **Event Grouping:**
+   - **Group all events into a single alert:** Best for noise control (1 alert listing 20 failed attempts).
+   - **Trigger an alert for each event:** Max **150 alerts per run** — use sparingly when each row truly represents a separate incident (e.g., 5 different compromised hosts).
+5. **Entity Mapping (MANDATORY for Good SOC Ops!):**
+   Maps query columns to standard entity types (`Account`, `Host`, `IP`, `URL`, `File`, `FileHash`, `Process`, `RegistryKey`, `Mailbox`, `CloudApplication`). **Without Entity Mapping:**
+   - Investigation graphs are empty!
+   - Incident grouping by entity fails!
+   - Playbooks (Logic Apps) can't extract IPs/Users to enrich or block!
+6. **Incident Settings & Alert Grouping:**
+   - **Group related alerts into incidents** within a time window (e.g., `5h`) when matching **all entities** or **selected entities** (e.g., same `Account` + `IP`). Dramatically reduces queue clutter!
+7. **Suppression:** *"Stop running query after alert is generated for X hours"* — pauses duplicate alerts during an ongoing burst (careful: don't suppress too long or you hide follow-on escalation!).
+8. **Custom Details & Alert Details Override:** Surface custom columns (e.g., `AppName`, `FailCount`) and dynamic titles (`Brute force on {{UserPrincipalName}}`) directly in the incident queue so Tier 1 triages faster!
+
+### 11.3 Rule Selection Flowchart
 
 ```mermaid
 flowchart LR
-    Q["Detection Need"] --> S{"Single-event\n< 1 min urgent?"}
-    S -->|"Yes (no join)"| NRT["NRT Rule"]
-    S -->|"No"| M{"Needs custom KQL\n& lookback?"}
-    M -->|"Yes"| SCH["Scheduled Rule\n(Lookback >= Frequency + latency buffer)"]
-    M -->|"No"| BI["MS Security / Fusion / TI Map"]
+    Q["Detection Requirement"] --> A{"Multi-stage cross-product\ncorrelation (no custom KQL)?"}
+    A -->|"Yes"| FUS["Fusion Rule"]
+    A -->|"No"| B{"Single-event urgent\n< 1 min, NO join?"}
+    B -->|"Yes"| NRT["NRT Rule (1 min)"]
+    B -->|"No"| C{"Custom KQL, join,\nthreshold, or Watchlist?"}
+    C -->|"Yes"| SCH["Scheduled Rule\n(Lookback >= Frequency + Latency Buffer)"]
+    C -->|"No"| BI["MS Security / TI Rule"]
 ```
+
+### 11.4 Lookback Window Bug Visualized
+```text
+BAD CONFIG: Frequency = 1h, Lookback = 15m
+[00:45-01:00 SCAN] ... 01:00-01:45 BLIND GAP! ... [01:45-02:00 SCAN] ... 02:00-02:45 BLIND GAP!
+                         ↑ Attack at 01:15 = MISSED FOREVER! ↑
+
+GOOD CONFIG: Frequency = 1h, Lookback = 1h15m (overlap buffer for late logs!)
+[23:45-01:00 SCAN]
+      [00:45-02:00 SCAN]  ← overlaps 15m so late-arriving logs are NEVER dropped!
+            [01:45-03:00 SCAN]
+```
+
+### 11.5 Common Exam Traps
+- **Trap 1:** Picking **NRT** for a query that uses **`join`**, **`union`**, or **`workspace()`** — **NRT does NOT support them!** Use **Scheduled (every `5 min`)**!
+- **Trap 2:** Setting **`Lookback < Frequency`** — creates guaranteed blind gaps!
+- **Trap 3:** Skipping **Entity Mapping** and then wondering why **SOAR Playbooks / Investigation Graph / Entity Grouping** don't work!
+- **Trap 4:** Expecting **Fusion** to run custom user KQL — **Fusion is built-in AI/ML**!
 
 ---
 
@@ -78,9 +116,10 @@ Open the dedicated lab sheet: **[🧪 Day 11 Lab — Draft Scheduled + NRT Rules
 ## Step 5 — Final Notes, Official Links & Git Commit
 
 ### Key Exam Takeaways
-- **Rule of Thumb:** Lookback period must be **>=** Run Frequency (+ small buffer for ingestion latency!). If **Lookback < Frequency**, you create blind time gaps!
-- **Entity Mapping** is mandatory for Sentinel **investigation graphs** and smart **incident grouping**.
-- **NRT** rules run every 1 minute — know their limitations (no joins, no cross-workspace queries, limited syntax).
+- **Scheduled** = full KQL (`5m–14d`), **`Lookback >= Frequency + latency buffer`**.
+- **NRT** = `1 min` urgent single-event (NO `join`, `union`, cross-workspace!).
+- **Fusion** = automatic AI/ML multi-stage attack correlation.
+- Always configure **Entity Mapping** + **MITRE ATT&CK Tactics** + **Alert/Incident Grouping**.
 
 ### Verified Official Microsoft Learn Links
 - [Microsoft Sentinel Documentation](https://learn.microsoft.com/en-us/azure/sentinel/)
